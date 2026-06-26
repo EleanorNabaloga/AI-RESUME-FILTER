@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Intake Desk — Resume Review</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+  :root{
+    --paper:#ECEAE3;
+    --panel:#FFFFFF;
+    --ink:#1C2227;
+    --ink-soft:#5A6168;
+    --accent:#2F5D50;
+    --accent-soft:#E4ECE9;
+    --warn:#B5482A;
+    --warn-soft:#F6E6E0;
+    --rule:#D7D2C4;
+    --mono: 'IBM Plex Mono', monospace;
+    --sans: 'IBM Plex Sans', sans-serif;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0;
+    background:var(--paper);
+    color:var(--ink);
+    font-family:var(--sans);
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{ max-width:1180px; margin:0 auto; padding:32px 24px 80px; }
+
+  /* Header / ledger strip */
+  .ledger{
+    display:flex; justify-content:space-between; align-items:flex-end;
+    border-bottom:3px solid var(--ink); padding-bottom:14px; margin-bottom:6px;
+  }
+  .ledger h1{
+    font-family:var(--mono); font-weight:700; font-size:28px; letter-spacing:0.5px;
+    margin:0; text-transform:uppercase;
+  }
+  .ledger .tag{
+    font-family:var(--mono); font-size:11px; color:var(--ink-soft);
+    letter-spacing:1.5px; text-transform:uppercase;
+  }
+  .ledger .meta{ text-align:right; font-family:var(--mono); font-size:11px; color:var(--ink-soft); }
+
+  .disclaimer{
+    font-size:12.5px; color:var(--ink-soft); border-left:3px solid var(--accent);
+    padding:10px 14px; margin:18px 0 28px; background:var(--accent-soft);
+    line-height:1.5;
+  }
+  .disclaimer b{ color:var(--ink); }
+
+  /* JD panel */
+  .panel{
+    background:var(--panel); border:1px solid var(--rule); margin-bottom:18px;
+  }
+  .panel-head{
+    display:flex; justify-content:space-between; align-items:center;
+    padding:12px 16px; cursor:pointer; user-select:none;
+    border-bottom:1px solid transparent;
+  }
+  .panel-head.open{ border-bottom-color:var(--rule); }
+  .panel-head .label{ font-family:var(--mono); font-size:12px; letter-spacing:1px; text-transform:uppercase; font-weight:600; }
+  .panel-head .chev{ font-family:var(--mono); color:var(--ink-soft); transition:transform .15s; }
+  .panel-head.open .chev{ transform:rotate(90deg); }
+  .panel-body{ padding:0 16px 16px; display:none; }
+  .panel-body.open{ display:block; }
+  .panel-body textarea{
+    width:100%; min-height:110px; resize:vertical; font-family:var(--sans); font-size:13.5px;
+    border:1px solid var(--rule); padding:10px; background:#FCFBF8; color:var(--ink);
+  }
+  .panel-body p{ font-size:12px; color:var(--ink-soft); margin:8px 0 0; }
+
+  /* Drop zone */
+  .dropzone{
+    background:var(--panel); border:2px dashed var(--rule);
+    padding:40px 20px; text-align:center; cursor:pointer; transition:border-color .15s, background .15s;
+  }
+  .dropzone.drag{ border-color:var(--accent); background:var(--accent-soft); }
+  .dropzone .big{ font-family:var(--mono); font-size:14px; letter-spacing:0.5px; }
+  .dropzone .small{ font-size:12px; color:var(--ink-soft); margin-top:6px; }
+  .dropzone input{ display:none; }
+
+  /* Queue */
+  .queue{ margin-top:22px; }
+  .queue-title{ font-family:var(--mono); font-size:11px; letter-spacing:1.5px; text-transform:uppercase; color:var(--ink-soft); margin:0 0 8px; }
+  .qrow{
+    display:flex; align-items:center; gap:12px; padding:9px 12px;
+    background:var(--panel); border:1px solid var(--rule); border-top:none;
+  }
+  .queue .qrow:first-child{ border-top:1px solid var(--rule); }
+  .qrow .fname{ flex:1; font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .stamp{
+    font-family:var(--mono); font-size:10.5px; font-weight:700; letter-spacing:1px;
+    padding:3px 9px; border:1.5px solid currentColor; text-transform:uppercase;
+    white-space:nowrap;
+  }
+  .stamp.queued{ color:var(--ink-soft); }
+  .stamp.working{ color:#8A6D1A; animation:pulse 1.2s ease-in-out infinite; }
+  .stamp.done{ color:var(--accent); animation:thump .28s ease-out; }
+  .stamp.flagged{ color:var(--warn); animation:thump .28s ease-out; }
+  .stamp.dup{ color:#8A4FB5; animation:thump .28s ease-out; }
+  .stamp.error{ color:var(--warn); }
+  @keyframes pulse{ 0%,100%{opacity:1;} 50%{opacity:0.45;} }
+  @keyframes thump{
+    0%{ transform:scale(1.6) rotate(-8deg); opacity:0; }
+    60%{ transform:scale(0.95) rotate(2deg); opacity:1; }
+    100%{ transform:scale(1) rotate(0deg); }
+  }
+
+  /* Results */
+  .results-head{
+    display:flex; justify-content:space-between; align-items:baseline;
+    margin:34px 0 10px; flex-wrap:wrap; gap:10px;
+  }
+  .results-head h2{ font-family:var(--mono); font-size:13px; letter-spacing:1.5px; text-transform:uppercase; margin:0; }
+  .results-head .count{ color:var(--ink-soft); font-weight:400; }
+  .actions button{
+    font-family:var(--mono); font-size:11px; letter-spacing:0.5px; text-transform:uppercase;
+    background:var(--ink); color:var(--paper); border:none; padding:8px 14px;
+    cursor:pointer; margin-left:8px;
+  }
+  .actions button:hover{ background:var(--accent); }
+  .actions button:disabled{ background:var(--rule); color:var(--ink-soft); cursor:not-allowed; }
+
+  table{ width:100%; border-collapse:collapse; background:var(--panel); }
+  thead th{
+    font-family:var(--mono); font-size:10.5px; letter-spacing:1px; text-transform:uppercase;
+    text-align:left; color:var(--ink-soft); border-bottom:2px solid var(--ink);
+    padding:8px 10px; white-space:nowrap;
+  }
+  tbody td{ padding:10px 10px; border-bottom:1px solid var(--rule); font-size:13px; vertical-align:top; }
+  tbody tr:hover{ background:#FAF9F5; }
+  .name-cell{ font-weight:600; }
+  .sub{ display:block; font-size:11.5px; color:var(--ink-soft); margin-top:2px; }
+  .skills{ display:flex; flex-wrap:wrap; gap:4px; max-width:220px; }
+  .chip{
+    font-family:var(--mono); font-size:10px; background:var(--accent-soft); color:var(--accent);
+    padding:2px 6px; border:1px solid var(--accent);
+  }
+  .chip.match{ background:#FFF3D6; color:#8A6D1A; border-color:#8A6D1A; }
+  .flag-chip{
+    font-family:var(--mono); font-size:10px; background:var(--warn-soft); color:var(--warn);
+    padding:2px 6px; border:1px solid var(--warn); display:inline-block; margin:1px 3px 1px 0;
+  }
+  .dup-chip{
+    font-family:var(--mono); font-size:10px; background:#F1E6F7; color:#8A4FB5;
+    padding:2px 6px; border:1px solid #8A4FB5; display:inline-block; margin:1px 3px 1px 0;
+  }
+  tbody tr.dup-row{ background:#FBF7FD; }
+  tbody tr.dup-row:hover{ background:#F6EEFA; }
+  .empty-state{
+    text-align:center; padding:50px 20px; color:var(--ink-soft); font-size:13px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="ledger">
+    <div>
+      <h1>Intake Desk</h1>
+      <div class="tag">Resume field extraction &amp; review log</div>
+    </div>
+    <div class="meta" id="dateStamp"></div>
+  </div>
+
+  <div class="disclaimer">
+    <b>What this does:</b> extracts factual fields from each resume (contact info, recent role, education, skills, rough years of experience) into a table you can review and export. <b>What it doesn't do:</b> score, rank, auto-reject, or infer protected characteristics (age, gender, race, disability, etc.). Every candidate in the batch is logged — review and shortlisting decisions stay with you.
+  </div>
+
+  <div class="panel">
+    <div class="panel-head" id="jdToggle">
+      <span class="label">Optional — paste job description for keyword reference</span>
+      <span class="chev">›</span>
+    </div>
+    <div class="panel-body" id="jdBody">
+      <textarea id="jdText" placeholder="Paste the job description here. If provided, the extracted skills that overlap with this JD will be marked for reference — this is informational only and does not score or filter candidates."></textarea>
+      <p>Leave blank if you just want raw extraction with no JD comparison.</p>
+    </div>
+  </div>
+
+  <div class="dropzone" id="dropzone">
+    <input type="file" id="fileInput" multiple accept=".pdf,.docx,.doc,.txt">
+    <input type="file" id="folderInput" webkitdirectory directory multiple style="display:none;">
+    <div class="big">DROP RESUMES OR A FOLDER HERE — OR CLICK TO BROWSE</div>
+    <div class="small">Accepts PDF, DOCX, and TXT. Multiple files or a whole folder at once.</div>
+    <div class="small" style="margin-top:8px;">
+      <a href="#" id="folderLink" style="color:var(--accent); text-decoration:underline;">select a folder instead</a>
+    </div>
+  </div>
+
+  <div class="queue" id="queueWrap" style="display:none;">
+    <div class="queue-title">Processing log</div>
+    <div id="queueList"></div>
+  </div>
+
+  <div class="results-head">
+    <h2>Candidate Log <span class="count" id="resultCount">(0)</span></h2>
+    <div class="actions">
+      <button id="exportXlsx" disabled>Export .xlsx</button>
+      <button id="exportCsv" disabled>Export .csv</button>
+    </div>
+  </div>
+
+  <div id="resultsWrap">
+    <div class="empty-state" id="emptyState">No candidates logged yet. Upload resumes above to begin.</div>
+    <table id="resultsTable" style="display:none;">
+      <thead>
+        <tr>
+          <th>Name / Contact</th>
+          <th>Most Recent Role</th>
+          <th>Experience</th>
+          <th>Education</th>
+          <th>Skills</th>
+          <th>Flags</th>
+        </tr>
+      </thead>
+      <tbody id="resultsBody"></tbody>
+    </table>
+  </div>
+
+</div>
+
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+document.getElementById('dateStamp').textContent = new Date().toLocaleDateString('en-US', { year:'numeric', month:'short', day:'numeric' });
+
+// ---- JD panel toggle ----
+const jdToggle = document.getElementById('jdToggle');
+const jdBody = document.getElementById('jdBody');
+jdToggle.addEventListener('click', () => {
+  jdToggle.classList.toggle('open');
+  jdBody.classList.toggle('open');
+});
+
+// ---- State ----
+let candidates = []; // {id, filename, status, data, error}
+let rowCounter = 0;
+
+// ---- Drop zone ----
+const dropzone = document.getElementById('dropzone');
+const fileInput = document.getElementById('fileInput');
+const folderInput = document.getElementById('folderInput');
+const folderLink = document.getElementById('folderLink');
+
+dropzone.addEventListener('click', (e) => {
+  if(e.target === folderLink) return;
+  fileInput.click();
+});
+folderLink.addEventListener('click', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  folderInput.click();
+});
+dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('drag'); });
+dropzone.addEventListener('dragleave', () => dropzone.classList.remove('drag'));
+dropzone.addEventListener('drop', async e => {
+  e.preventDefault();
+  dropzone.classList.remove('drag');
+  const items = e.dataTransfer.items;
+  if(items && items.length && items[0].webkitGetAsEntry){
+    const files = await collectFilesFromItems(items);
+    handleFiles(files);
+  }else{
+    handleFiles(e.dataTransfer.files);
+  }
+});
+fileInput.addEventListener('change', e => handleFiles(e.target.files));
+folderInput.addEventListener('change', e => handleFiles(e.target.files));
+
+// Recursively walk dropped folders using the webkit entries API
+async function collectFilesFromItems(items){
+  const entries = Array.from(items).map(it => it.webkitGetAsEntry()).filter(Boolean);
+  const files = [];
+  async function walk(entry){
+    if(entry.isFile){
+      const file = await new Promise((res, rej) => entry.file(res, rej));
+      files.push(file);
+    }else if(entry.isDirectory){
+      const reader = entry.createReader();
+      const readBatch = () => new Promise((res, rej) => reader.readEntries(res, rej));
+      let batch = await readBatch();
+      while(batch.length){
+        for(const e of batch) await walk(e);
+        batch = await readBatch();
+      }
+    }
+  }
+  await Promise.all(entries.map(walk));
+  return files;
+}
+
+function handleFiles(fileList){
+  const files = Array.from(fileList).filter(f => /\.(pdf|docx|doc|txt)$/i.test(f.name));
+  if(!files.length) return;
+  document.getElementById('queueWrap').style.display = 'block';
+  const queue = files.map(f => {
+    rowCounter++;
+    return { id: 'r'+rowCounter, file: f, status: 'queued' };
+  });
+  queue.forEach(q => renderQueueRow(q));
+  processWithConcurrency(queue, 3);
+}
+
+function renderQueueRow(q){
+  const list = document.getElementById('queueList');
+  const row = document.createElement('div');
+  row.className = 'qrow';
+  row.id = 'q-' + q.id;
+  row.innerHTML = `<div class="fname">${escapeHtml(q.file.name)}</div><div class="stamp queued" id="stamp-${q.id}">Queued</div>`;
+  list.appendChild(row);
+}
+
+function setStamp(id, cls, text){
+  const el = document.getElementById('stamp-' + id);
+  if(el){ el.className = 'stamp ' + cls; el.textContent = text; }
+}
+
+async function processWithConcurrency(queue, limit){
+  let idx = 0;
+  async function worker(){
+    while(idx < queue.length){
+      const item = queue[idx++];
+      await processOne(item);
+    }
+  }
+  const workers = Array.from({length: Math.min(limit, queue.length)}, worker);
+  await Promise.all(workers);
+}
+
+async function processOne(item){
+  try{
+    setStamp(item.id, 'working', 'Reading');
+    const text = await extractText(item.file);
+    if(!text || text.trim().length < 20){
+      throw new Error('No readable text found in file');
+    }
+    setStamp(item.id, 'working', 'Extracting');
+    const jd = document.getElementById('jdText').value.trim();
+    const data = await extractFields(text, jd);
+    const dup = findDuplicate(data, candidates);
+    const hasFlags = data.data_quality_flags && data.data_quality_flags.length > 0;
+    if(dup){
+      setStamp(item.id, 'dup', 'Duplicate');
+    }else{
+      setStamp(item.id, hasFlags ? 'flagged' : 'done', hasFlags ? 'Flagged' : 'Logged');
+    }
+    candidates.push({ filename: item.file.name, data, duplicate: dup });
+    renderResults();
+  }catch(err){
+    console.error(err);
+    setStamp(item.id, 'error', 'Error');
+    candidates.push({ filename: item.file.name, data: null, error: err.message || 'Failed to process' });
+    renderResults();
+  }
+}
+
+// ---- Text extraction per file type ----
+async function extractText(file){
+  const name = file.name.toLowerCase();
+  if(name.endsWith('.txt')){
+    return await file.text();
+  }
+  if(name.endsWith('.docx') || name.endsWith('.doc')){
+    const buf = await file.arrayBuffer();
+    const result = await mammoth.extractRawText({ arrayBuffer: buf });
+    return result.value;
+  }
+  if(name.endsWith('.pdf')){
+    const buf = await file.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+    let full = '';
+    for(let i = 1; i <= pdf.numPages; i++){
+      const page = await pdf.getPage(i);
+      const content = await page.getTextContent();
+      full += content.items.map(it => it.str).join(' ') + '\n';
+    }
+    return full;
+  }
+  throw new Error('Unsupported file type');
+}
+
+// ---- Claude extraction call ----
+async function extractFields(resumeText, jdText){
+  const truncated = resumeText.slice(0, 8000);
+  const schema = `{
+  "full_name": string or null,
+  "email": string or null,
+  "phone": string or null,
+  "location": string or null,
+  "most_recent_title": string or null,
+  "most_recent_employer": string or null,
+  "years_experience_estimate": string or null,
+  "highest_education": string or null,
+  "key_skills": array of up to 10 strings,
+  "jd_matched_keywords": array of strings (empty array if no JD given),
+  "summary": string (1-2 neutral factual sentences about background),
+  "data_quality_flags": array of strings (e.g. "no email found", "dates unclear", "very short resume")
+}`;
+
+  const systemPrompt = `You are a resume data-extraction assistant used for manual HR review. Extract ONLY objectively stated factual information from the resume text provided.
+
+Strict rules:
+- Do NOT infer, guess, or output age, gender, race, ethnicity, national origin, religion, marital status, disability status, or any characteristic not explicitly required by the schema.
+- Do NOT make any judgment about whether the candidate is a good fit, qualified, or should be hired/rejected.
+- If a field is not present in the text, use null (or empty array for list fields). Do not invent data.
+- "years_experience_estimate" should be a rough estimate based only on visible work history date ranges (e.g. "approx. 6 years"), or null if dates aren't discernible.
+- "jd_matched_keywords" should only contain skills/terms that appear in BOTH the resume and the job description below, if one is provided. If no job description is provided, return an empty array. This is for reference only, not a score.
+- Output ONLY a single JSON object matching this schema, with no markdown formatting, no code fences, and no commentary:
+${schema}`;
+
+  const userContent = jdText
+    ? `JOB DESCRIPTION (for keyword reference only):\n${jdText.slice(0,3000)}\n\n---\n\nRESUME TEXT:\n${truncated}`
+    : `RESUME TEXT:\n${truncated}`;
+
+  const response = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: 'claude-sonnet-4-6',
+      max_tokens: 1000,
+      system: systemPrompt,
+      messages: [{ role: 'user', content: userContent }]
+    })
+  });
+
+  if(!response.ok){
+    throw new Error('Extraction request failed (' + response.status + ')');
+  }
+  const data = await response.json();
+  const textBlock = (data.content || []).find(b => b.type === 'text');
+  if(!textBlock) throw new Error('No response from extraction model');
+  let clean = textBlock.text.trim();
+  clean = clean.replace(/^```json\s*/i, '').replace(/^```\s*/, '').replace(/```\s*$/, '');
+  let parsed;
+  try{
+    parsed = JSON.parse(clean);
+  }catch(e){
+    throw new Error('Could not parse extracted data');
+  }
+  // normalize
+  parsed.key_skills = Array.isArray(parsed.key_skills) ? parsed.key_skills : [];
+  parsed.jd_matched_keywords = Array.isArray(parsed.jd_matched_keywords) ? parsed.jd_matched_keywords : [];
+  parsed.data_quality_flags = Array.isArray(parsed.data_quality_flags) ? parsed.data_quality_flags : [];
+  return parsed;
+}
+
+// ---- Duplicate detection ----
+function normalizeEmail(e){
+  return (e || '').trim().toLowerCase();
+}
+function normalizePhone(p){
+  const digits = (p || '').replace(/\D/g, '');
+  return digits.length >= 7 ? digits.slice(-10) : '';
+}
+function normalizeName(n){
+  return (n || '').toLowerCase().replace(/[^a-z\s]/g, '').replace(/\s+/g, ' ').trim();
+}
+
+function findDuplicate(data, existing){
+  const email = normalizeEmail(data.email);
+  const phone = normalizePhone(data.phone);
+  const name = normalizeName(data.full_name);
+
+  for(const entry of existing){
+    if(!entry.data) continue; // skip errored files
+    const eEmail = normalizeEmail(entry.data.email);
+    const ePhone = normalizePhone(entry.data.phone);
+    const eName = normalizeName(entry.data.full_name);
+
+    if(email && eEmail && email === eEmail){
+      return { filename: entry.filename, reason: 'same email' };
+    }
+    if(phone && ePhone && phone === ePhone){
+      return { filename: entry.filename, reason: 'same phone' };
+    }
+    if(name && eName && name === eName && name.split(' ').length >= 2){
+      return { filename: entry.filename, reason: 'same name' };
+    }
+  }
+  return null;
+}
+
+// ---- Results rendering ----
+function renderResults(){
+  const tbody = document.getElementById('resultsBody');
+  const table = document.getElementById('resultsTable');
+  const empty = document.getElementById('emptyState');
+  const countEl = document.getElementById('resultCount');
+  const dupCount = candidates.filter(c => c.duplicate).length;
+
+  countEl.textContent = '(' + candidates.length + (dupCount ? `, ${dupCount} possible duplicate${dupCount > 1 ? 's' : ''}` : '') + ')';
+  document.getElementById('exportXlsx').disabled = candidates.length === 0;
+  document.getElementById('exportCsv').disabled = candidates.length === 0;
+
+  if(candidates.length === 0){
+    table.style.display = 'none';
+    empty.style.display = 'block';
+    return;
+  }
+  empty.style.display = 'none';
+  table.style.display = 'table';
+
+  tbody.innerHTML = candidates.map(c => {
+    if(c.error){
+      return `<tr>
+        <td class="name-cell">${escapeHtml(c.filename)}<span class="sub">Could not process</span></td>
+        <td colspan="4" style="color:var(--warn);">${escapeHtml(c.error)}</td>
+        <td><span class="flag-chip">error</span></td>
+      </tr>`;
+    }
+    const d = c.data;
+    const skillsHtml = (d.key_skills || []).map(s => {
+      const isMatch = (d.jd_matched_keywords || []).some(k => k.toLowerCase() === s.toLowerCase());
+      return `<span class="chip${isMatch ? ' match':''}">${escapeHtml(s)}</span>`;
+    }).join('');
+    const dupHtml = c.duplicate
+      ? `<span class="dup-chip" title="Matches ${escapeHtml(c.duplicate.filename)} on ${escapeHtml(c.duplicate.reason)}">dup of ${escapeHtml(c.duplicate.filename)}</span>`
+      : '';
+    const flagsHtml = dupHtml + ((d.data_quality_flags || []).map(f => `<span class="flag-chip">${escapeHtml(f)}</span>`).join('')) || '<span class="sub">—</span>';
+    return `<tr class="${c.duplicate ? 'dup-row' : ''}">
+      <td class="name-cell">${escapeHtml(d.full_name || c.filename)}
+        <span class="sub">${escapeHtml(d.email || '')}${d.email && d.phone ? ' · ' : ''}${escapeHtml(d.phone || '')}</span>
+        <span class="sub">${escapeHtml(d.location || '')}</span>
+      </td>
+      <td>${escapeHtml(d.most_recent_title || '—')}<span class="sub">${escapeHtml(d.most_recent_employer || '')}</span></td>
+      <td>${escapeHtml(d.years_experience_estimate || '—')}</td>
+      <td>${escapeHtml(d.highest_education || '—')}</td>
+      <td><div class="skills">${skillsHtml || '—'}</div></td>
+      <td>${flagsHtml}</td>
+    </tr>`;
+  }).join('');
+}
+
+function escapeHtml(s){
+  if(s === null || s === undefined) return '';
+  return String(s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+
+// ---- Export ----
+function toRows(){
+  return candidates.map(c => {
+    if(c.error){
+      return { Filename: c.filename, Name: '', Email: '', Phone: '', Location: '', 'Most Recent Title': '', 'Most Recent Employer': '', 'Experience Estimate': '', Education: '', Skills: '', 'JD Matched Keywords': '', Summary: '', 'Duplicate Of': '', 'Duplicate Reason': '', Flags: 'ERROR: ' + c.error };
+    }
+    const d = c.data;
+    return {
+      Filename: c.filename,
+      Name: d.full_name || '',
+      Email: d.email || '',
+      Phone: d.phone || '',
+      Location: d.location || '',
+      'Most Recent Title': d.most_recent_title || '',
+      'Most Recent Employer': d.most_recent_employer || '',
+      'Experience Estimate': d.years_experience_estimate || '',
+      Education: d.highest_education || '',
+      Skills: (d.key_skills || []).join(', '),
+      'JD Matched Keywords': (d.jd_matched_keywords || []).join(', '),
+      Summary: d.summary || '',
+      'Duplicate Of': c.duplicate ? c.duplicate.filename : '',
+      'Duplicate Reason': c.duplicate ? c.duplicate.reason : '',
+      Flags: (d.data_quality_flags || []).join('; ')
+    };
+  });
+}
+
+document.getElementById('exportXlsx').addEventListener('click', () => {
+  const ws = XLSX.utils.json_to_sheet(toRows());
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Candidates');
+  XLSX.writeFile(wb, 'candidate-log.xlsx');
+});
+
+document.getElementById('exportCsv').addEventListener('click', () => {
+  const ws = XLSX.utils.json_to_sheet(toRows());
+  const csv = XLSX.utils.sheet_to_csv(ws);
+  const blob = new Blob([csv], { type: 'text/csv' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'candidate-log.csv';
+  a.click();
+  URL.revokeObjectURL(url);
+});
+</script>
+</body>
+</html>
